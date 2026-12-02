@@ -953,6 +953,39 @@ function _ocAplicarDecisoes(){
   if(mudou) state.db.ocorrencias=manter;
   return mudou;
 }
+// Situação vinda dos outros computadores (resumo do Sheets: id → [situação, marca de tempo]).
+// Vale quando é mais nova que a decisão tomada neste aparelho (bcs_oc_decisoes).
+var _ocSitRemotaMem = null;
+function _ocSitRemotaLer(){
+  if(_ocSitRemotaMem) return _ocSitRemotaMem;
+  try{ _ocSitRemotaMem = JSON.parse(localStorage.getItem("bcs_oc_sit_remota")||"{}")||{}; }catch(e){ _ocSitRemotaMem = {}; }
+  return _ocSitRemotaMem;
+}
+function _ocAplicarSituacoesRemotas(){
+  var rm=_ocSitRemotaLer(); if(!Object.keys(rm).length) return false;
+  var dec=_ocDecisoesLer(), mudou=false, manter=[];
+  if(!state.ocorrenciasArquivadas) state.ocorrenciasArquivadas=[];
+  var arqIds={}; state.ocorrenciasArquivadas.forEach(function(o){ if(o&&o.id) arqIds[String(o.id).trim()]=1; });
+  (state.db.ocorrencias||[]).forEach(function(o){
+    var id=o&&o.id?String(o.id).trim():"", r=id?rm[id]:null;
+    if(r && r[0]){
+      var d=dec[id], ts=r[1]||0;
+      var localMaisNovo = (d && d.t>=ts) || (o._editadoEm && o._editadoEm>=ts && ts>0);
+      // auto-arquivada como histórico neste aparelho (_arquivarOcsAntigas) e o Sheets ainda com "nova"
+      if(o._autoArquivada && o.situacao==="historico" && r[0]==="nova") localMaisNovo=true;
+      if(!localMaisNovo){
+        if(r[0]==="arquivada"){
+          if(!arqIds[id]){ state.ocorrenciasArquivadas.push(Object.assign({},o,{situacao:"arquivada",arquivadaEm:new Date(ts||Date.now()).toISOString()})); arqIds[id]=1; }
+          mudou=true; return;
+        }
+        if(o.situacao!==r[0]){ o.situacao=r[0]; mudou=true; }
+      }
+    }
+    manter.push(o);
+  });
+  if(mudou) state.db.ocorrencias=manter;
+  return mudou;
+}
 // "dd/MM/yyyy HH:mm:ss" (marca de tempo do Sheets) → ms; outros formatos via Date
 function _ocTsSheets(s){
   var m=String(s||"").match(/^(\d{2})\/(\d{2})\/(\d{4})\s+(\d{2}):(\d{2})(?::(\d{2}))?/);
@@ -972,28 +1005,20 @@ async function _sincronizarSituacoesOc(){
   try{
     var r = await _sheetsGet({acao:"listar", tipo:"ocorrencias_resumo"});
     if(!r || !r.ok || !Array.isArray(r.dados)) return;
-    var vistos = {};
-    try{ vistos = JSON.parse(localStorage.getItem("bcs_oc_ts_vistos")||"{}"); }catch(e0){}
-    var ocsPorId = {};
-    (state.db.ocorrencias||[]).forEach(function(o){ if(o.id) ocsPorId[String(o.id)]=o; });
-    var mudou = false;
-    var _dec = _ocDecisoesLer();
+    // Guarda o resumo numa chave PEQUENA própria e reaplica sempre (ao abrir e após cada sync).
+    // Antes, cada mudança era aplicada uma única vez e marcada como "vista" (bcs_oc_ts_vistos);
+    // se a gravação da lista de ocorrências falhasse (localStorage cheio), a ocorrência voltava
+    // como "nova" ao reabrir e a mudança feita no outro computador nunca mais era reaplicada.
+    var mapa = {};
     r.dados.forEach(function(rem){
-      var loc = ocsPorId[rem.id];
-      if(!loc) return; // registro só existe no Sheets — fora do escopo desta correção
-      var tsVisto = vistos[rem.id];
-      if(rem.dataLancamento && rem.dataLancamento!==tsVisto){
-        vistos[rem.id] = rem.dataLancamento;
-        var _d = _dec[String(rem.id).trim()];
-        if(_d && _d.t >= _ocTsSheets(rem.dataLancamento)) return; // decisão deste aparelho é mais nova
-        if(rem.situacao && rem.situacao!==loc.situacao){
-          loc.situacao = rem.situacao;
-          mudou = true;
-        }
-      }
+      if(!rem || !rem.id) return;
+      mapa[String(rem.id).trim()] = [String(rem.situacao||"nova"), _ocTsSheets(rem.dataLancamento)];
     });
-    localStorage.setItem("bcs_oc_ts_vistos", JSON.stringify(vistos));
-    if(mudou){ salvarLocal(); render(); console.log("[BCS] Situações de ocorrências atualizadas via Sheets"); }
+    var json = JSON.stringify(mapa);
+    try{ localStorage.removeItem("bcs_oc_ts_vistos"); localStorage.setItem("bcs_oc_sit_remota", json); }
+    catch(e1){ try{ localStorage.removeItem("bcs_db_light"); localStorage.setItem("bcs_oc_sit_remota", json); }catch(e2){} }
+    _ocSitRemotaMem = mapa;
+    if(_ocAplicarSituacoesRemotas()){ salvarLocal(); render(); console.log("[BCS] Situações de ocorrências atualizadas via Sheets"); }
   }catch(e){ console.log("[BCS] Erro ao sincronizar situações de ocorrências:", e); }
 }
 
@@ -1651,6 +1676,7 @@ async function carregarDoSheets() {
     }
 
     _ocAplicarDecisoes(); // triagens/arquivamentos feitos aqui não voltam como "nova"
+    _ocAplicarSituacoesRemotas(); // e os feitos nos outros computadores também valem aqui
     _arquivarOcsAntigas();
     salvarLocal();
     const n = state.db.ocorrencias.length;
@@ -1774,7 +1800,7 @@ let state = {
 
 // Inicializar arrays vazios se undefined
 if(!state.db.ocorrencias) state.db.ocorrencias = [];
-try{ _ocAplicarDecisoes(); }catch(e){ console.warn("[BCS] decisões:",e); }
+try{ _ocAplicarDecisoes(); _ocAplicarSituacoesRemotas(); }catch(e){ console.warn("[BCS] decisões:",e); }
 if(!state.db.atendimentos) state.db.atendimentos = [];
 if(!state.db.visitas) state.db.visitas = [];
 if(!state.db.agendamentos) state.db.agendamentos = [];
@@ -15298,7 +15324,7 @@ function _triarOc(id, situacao) {
 }
 
 // ══════════════════════════════════════════════════════════════════
-//  🧪 MINHA MESA (teste) — tela de trabalho de quem faz a triagem
+//  MINHA MESA — tela de trabalho de quem faz a triagem
 //  Tela nova e independente: não altera Triagem/Fila do Dia. Grava nos
 //  mesmos registros do app — ligações viram agendamentos "Atendimento
 //  Telefônico", encaminhamentos com prazo, FRIDA pelo modal oficial.
@@ -15597,7 +15623,7 @@ function _renderMesaTriagem(main){
   var lista=M.pilha==="enc"?[]:_mtPilha(M.pilha);
   if(M.sel && M.pilha!=="enc" && !M.busca && M.sel!==M.fixo && !lista.some(function(o){return o.id===M.sel;}) && !M.manter) M.sel=null;
   var h="<div id='mt-root'>";
-  h+="<div class='mt-cab'><h2>Minha Mesa</h2><span class='mt-teste'>🧪 em teste · grava nos mesmos dados do app</span>";
+  h+="<div class='mt-cab'><h2>Minha Mesa</h2>";
   var _at=_mtAtendente();
   var _pols=(state.policiais||[]).filter(function(p){return (p.status||"ativo")==="ativo";}).map(function(p){return ((p.posto?p.posto+" ":"")+(p.nome||"")).trim();}).filter(Boolean).sort();
   h+="<label class='mt-atend"+(_at?"":" falta")+"'>👤 Atendente: <input id='mt-atendente' list='mt-atend-lista' placeholder='seu nome' value='"+esc(_at)+"'><datalist id='mt-atend-lista'>"+_pols.map(function(n){return "<option value='"+esc(n)+"'>";}).join("")+"</datalist></label>";
@@ -18640,14 +18666,14 @@ function render(){
       <p class="nav-label">Calendário</p>
       <button class="nav-btn${state.tela==="calendario"?" active":""}" onclick="setTela('calendario')">Calendário / Agenda</button>
       <p class="nav-label">Central de Atend.</p>
-      <button class="nav-btn${state.tela==="mesa_triagem"?" active":""}" onclick="setTela('mesa_triagem')">🧪 Minha Mesa (teste)</button>
+      <button class="nav-btn${state.tela==="mesa_triagem"?" active":""}" onclick="setTela('mesa_triagem')">Minha Mesa</button>
     `:state.perfil==="projetossociais"?`
       <p class="nav-label">Projetos Sociais</p>
       <button class="nav-btn${state.tela==="projetos"?" active":""}" onclick="setTela('projetos')">Projetos Sociais</button>
       <p class="nav-label">Agenda</p>
       <button class="nav-btn${state.tela==="calendario"?" active":""}" onclick="setTela('calendario')">Calendário / Agenda</button>
       <p class="nav-label">Central de Atend.</p>
-      <button class="nav-btn${state.tela==="mesa_triagem"?" active":""}" onclick="setTela('mesa_triagem')">🧪 Minha Mesa (teste)</button>
+      <button class="nav-btn${state.tela==="mesa_triagem"?" active":""}" onclick="setTela('mesa_triagem')">Minha Mesa</button>
     `:state.perfil==="comandante"?`
       <p class="nav-label">Comando</p>
       <button class="nav-btn${state.tela==="dashcomandante"?" active":""}" onclick="setTela('dashcomandante')">${(function(){ var nP=(state.alertasProjetos||[]).filter(function(a){return !a.lido;}).length; var nC=(state.alertasCrescimento||[]).filter(function(a){return !a.lido;}).length; var total=nP+nC; if(total>0) return "Painel do Comando <span style='background:var(--verm);color:#fff;border-radius:10px;padding:1px 6px;font-size:10px;font-weight:700'>"+total+"</span>"; return "Painel do Comando"; })()}</button>
@@ -18666,7 +18692,7 @@ function render(){
         var _anim  = !_ativo&&(_nTri>0||_nVcm>0)?"animation:piscar-suave 2s infinite;":"";
         return "<button class='nav-btn"+(_ativo?" active":"")+"' onclick='if(!state._filaTab)state._filaTab=\"triagem\";setTela(\"fila_auxiliar\")' style='"+_anim+"'>Fila do Dia"+_badge+"</button>";
       })()}
-      <button class="nav-btn${state.tela==="mesa_triagem"?" active":""}" onclick="setTela('mesa_triagem')">🧪 Minha Mesa (teste)</button>
+      <button class="nav-btn${state.tela==="mesa_triagem"?" active":""}" onclick="setTela('mesa_triagem')">Minha Mesa</button>
       <p class="nav-label">Gestão Comunitária</p>
       <button class="nav-btn${state.tela==="projetossociais"?" active":""}" onclick="setTela('projetossociais')">Projetos Sociais</button>
       <button class="nav-btn${state.tela==="conselho"?" active":""}" onclick="setTela('conselho')">Conselho Comunitário</button>
@@ -18689,7 +18715,7 @@ function render(){
         var _anim  = !_ativo&&(_nTri>0||_nVcm>0)?"animation:piscar-suave 2s infinite;":"";
         return "<button class='nav-btn"+(_ativo?" active":"")+"' onclick='if(!state._filaTab)state._filaTab=\"triagem\";setTela(\"fila_auxiliar\")' style='"+_anim+"'>Fila do Dia"+_badge+"</button>";
       })()}
-      <button class="nav-btn${state.tela==="mesa_triagem"?" active":""}" onclick="setTela('mesa_triagem')">🧪 Minha Mesa (teste)</button>
+      <button class="nav-btn${state.tela==="mesa_triagem"?" active":""}" onclick="setTela('mesa_triagem')">Minha Mesa</button>
       <p class="nav-label">Gestão Comunitária</p>
       <button class="nav-btn${state.tela==="projetossociais"?" active":""}" onclick="setTela('projetossociais')">Projetos Sociais</button>
       <button class="nav-btn${state.tela==="conselho"?" active":""}" onclick="setTela('conselho')">Conselho Comunitário</button>
