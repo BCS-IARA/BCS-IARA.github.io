@@ -17,6 +17,13 @@ python -m http.server 8080
 
 The Service Worker (`sw.js`) caches assets. Increment `CACHE_NAME` version in `sw.js` after any deploy to force clients to refresh.
 
+## Branches and deploy
+
+- **`master` is the production branch.** It is the repository's default branch and GitHub Pages publishes the site from it. Open pull requests against `master`; merging one publishes the site in about a minute.
+- **`main` is legacy.** Do not use it as a base or deploy step. If it still exists, it is only a mirror of `master`; never push work there first.
+- Before starting, `git fetch origin master` and branch from `origin/master`, so changes made directly on `master` by other sessions are not lost.
+- Every deploy bumps `CACHE_NAME` in `sw.js` (e.g. `iara-bcs-v169` → `iara-bcs-v170`).
+
 ## Architecture
 
 ### Single-file frontend (`index.html` — ~19,900 lines)
