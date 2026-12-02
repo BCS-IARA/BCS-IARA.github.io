@@ -4611,9 +4611,7 @@ function _renderCentralBar(main, abaAtiva){
   var _hoje=hoje();
   var _nDev=(state.encaminhamentos||[]).filter(function(e){return e.relato_devolutiva&&!e.registrado_na_ficha;}).length;
   var abas=[
-    {k:"fila_auxiliar",icon:"📋",label:"Fila do Dia",badge:0,fn:function(){setTela("fila_auxiliar");}},
-    {k:"triagem",icon:"🔍",label:"Triagem",badge:_nTriar,cor:"#ef4444",fn:function(){setTela("triagem");}},
-    {k:"devolutivas",icon:"↩",label:"Devolutivas",badge:_nDev,cor:"#22c55e",fn:function(){setTela("devolutivas");}}
+    {k:"mesa_triagem",icon:"📋",label:"Minha Mesa",badge:_nTriar,cor:"#ef4444",fn:function(){setTela("mesa_triagem");}}
   ];
   var bar=document.createElement("div");
   bar.style.cssText="display:flex;gap:0;border-bottom:2px solid #2a1a0a;margin-bottom:16px;background:#120a04;padding:0 16px;flex-shrink:0";
@@ -18067,10 +18065,17 @@ function renderTela() {
     return;
   }
 
-  // Telas que agora vivem como abas dentro de fila_auxiliar
-  if(tela==="triagem"){ state._filaTab="triagem"; state.tela="fila_auxiliar"; tela="fila_auxiliar"; }
-  if(tela==="encaminhamentos"){ state._filaTab="encaminhamentos"; state.tela="fila_auxiliar"; tela="fila_auxiliar"; }
-  if(tela==="devolutivas"){ state._filaTab="devolutivas"; state.tela="fila_auxiliar"; tela="fila_auxiliar"; }
+  // A Fila do Dia saiu do menu: a Minha Mesa substitui a Fila e suas abas (triagem,
+  // encaminhamentos, devolutivas). Links antigos, avisos e a última tela salva caem na Mesa.
+  if(tela==="fila_auxiliar"||tela==="triagem"||tela==="encaminhamentos"||tela==="devolutivas"||tela==="pendencias"){
+    if(tela==="encaminhamentos"||tela==="devolutivas"||(tela==="fila_auxiliar"&&(state._filaTab==="encaminhamentos"||state._filaTab==="devolutivas"))){
+      if(!state._mt) state._mt={pilha:"novo", sel:null, painel:null, rasc:{}, feitos:0};
+      state._mt.pilha="enc"; state._mt.sel=null;
+    }
+    state.tela="mesa_triagem";
+    renderMesaTriagem(main); // "tela" é const aqui — renderiza a Mesa direto
+    return;
+  }
 
   if(tela==="fila_auxiliar"){
     renderFilaDia(main);
@@ -18682,17 +18687,11 @@ function render(){
       <button class="nav-btn${state.tela==="calendario"?" active":""}" onclick="setTela('calendario')">Calendário</button>
       <p class="nav-label">Central de Atend.</p>
       ${(function(){
-        var _ativo = state.tela==="fila_auxiliar";
-        var _nTri  = (state.db.ocorrencias||[]).filter(_ocNaFila).length;
-        var _nVcm  = (state.db.ocorrencias||[]).filter(function(o){if(!(o.violencia_domestica||/maria da penha|violên?cia dom[eé]stica/i.test(o.tipo||"")))return false;var _fs=(state.db.frida||[]).filter(function(f){return f.ocorrenciaId===o.id;});var _uf=_fs.sort(function(a,b){return(b.data||"")>(a.data||"")?1:-1;})[0];return !_uf||_uf.nivel==="E";}).length;
-        var _nEnc  = (state.encaminhamentos||[]).filter(function(e){return e.status!=="concluido";}).length;
-        var _nDev  = (state.encaminhamentos||[]).filter(function(e){return e.relato_devolutiva&&!e.registrado_na_ficha;}).length;
-        var _total = _nTri + _nVcm + _nEnc + _nDev;
-        var _badge = _total>0?"<span style='background:"+(_ativo?"#fff":"var(--ambar)")+";color:"+(_ativo?"var(--ambar)":"var(--madeira-3)")+";border-radius:10px;padding:1px 7px;font-size:10px;font-weight:900;margin-left:4px'>"+_total+"</span>":"";
-        var _anim  = !_ativo&&(_nTri>0||_nVcm>0)?"animation:piscar-suave 2s infinite;":"";
-        return "<button class='nav-btn"+(_ativo?" active":"")+"' onclick='if(!state._filaTab)state._filaTab=\"triagem\";setTela(\"fila_auxiliar\")' style='"+_anim+"'>Fila do Dia"+_badge+"</button>";
+        var _ativo = state.tela==="mesa_triagem";
+        var _n = (state.db.ocorrencias||[]).filter(function(o){ return _ocNaFila(o) && _triagemBairroNaJurisdicao(o); }).length;
+        var _badge = _n>0?"<span style='background:"+(_ativo?"#fff":"var(--ambar)")+";color:"+(_ativo?"var(--ambar)":"var(--madeira-3)")+";border-radius:10px;padding:1px 7px;font-size:10px;font-weight:900;margin-left:4px'>"+_n+"</span>":"";
+        return "<button class='nav-btn"+(_ativo?" active":"")+"' onclick='setTela(\"mesa_triagem\")'>Minha Mesa"+_badge+"</button>";
       })()}
-      <button class="nav-btn${state.tela==="mesa_triagem"?" active":""}" onclick="setTela('mesa_triagem')">Minha Mesa</button>
       <p class="nav-label">Gestão Comunitária</p>
       <button class="nav-btn${state.tela==="projetossociais"?" active":""}" onclick="setTela('projetossociais')">Projetos Sociais</button>
       <button class="nav-btn${state.tela==="conselho"?" active":""}" onclick="setTela('conselho')">Conselho Comunitário</button>
@@ -18705,17 +18704,11 @@ function render(){
       <button class="nav-btn${state.tela==="calendario"?" active":""}" onclick="setTela('calendario')">Calendário</button>
       <p class="nav-label">Central de Atendimento</p>
       ${(function(){
-        var _ativo = state.tela==="fila_auxiliar";
-        var _nTri  = (state.db.ocorrencias||[]).filter(_ocNaFila).length;
-        var _nVcm  = (state.db.ocorrencias||[]).filter(function(o){if(!(o.violencia_domestica||/maria da penha|violên?cia dom[eé]stica/i.test(o.tipo||"")))return false;var _fs=(state.db.frida||[]).filter(function(f){return f.ocorrenciaId===o.id;});var _uf=_fs.sort(function(a,b){return(b.data||"")>(a.data||"")?1:-1;})[0];return !_uf||_uf.nivel==="E";}).length;
-        var _nEnc  = (state.encaminhamentos||[]).filter(function(e){return e.status!=="concluido";}).length;
-        var _nDev  = (state.encaminhamentos||[]).filter(function(e){return e.relato_devolutiva&&!e.registrado_na_ficha;}).length;
-        var _total = _nTri + _nVcm + _nEnc + _nDev;
-        var _badge = _total>0?"<span style='background:"+(_ativo?"#fff":"var(--ambar)")+";color:"+(_ativo?"var(--ambar)":"var(--madeira-3)")+";border-radius:10px;padding:1px 7px;font-size:10px;font-weight:900;margin-left:4px'>"+_total+"</span>":"";
-        var _anim  = !_ativo&&(_nTri>0||_nVcm>0)?"animation:piscar-suave 2s infinite;":"";
-        return "<button class='nav-btn"+(_ativo?" active":"")+"' onclick='if(!state._filaTab)state._filaTab=\"triagem\";setTela(\"fila_auxiliar\")' style='"+_anim+"'>Fila do Dia"+_badge+"</button>";
+        var _ativo = state.tela==="mesa_triagem";
+        var _n = (state.db.ocorrencias||[]).filter(function(o){ return _ocNaFila(o) && _triagemBairroNaJurisdicao(o); }).length;
+        var _badge = _n>0?"<span style='background:"+(_ativo?"#fff":"var(--ambar)")+";color:"+(_ativo?"var(--ambar)":"var(--madeira-3)")+";border-radius:10px;padding:1px 7px;font-size:10px;font-weight:900;margin-left:4px'>"+_n+"</span>":"";
+        return "<button class='nav-btn"+(_ativo?" active":"")+"' onclick='setTela(\"mesa_triagem\")'>Minha Mesa"+_badge+"</button>";
       })()}
-      <button class="nav-btn${state.tela==="mesa_triagem"?" active":""}" onclick="setTela('mesa_triagem')">Minha Mesa</button>
       <p class="nav-label">Gestão Comunitária</p>
       <button class="nav-btn${state.tela==="projetossociais"?" active":""}" onclick="setTela('projetossociais')">Projetos Sociais</button>
       <button class="nav-btn${state.tela==="conselho"?" active":""}" onclick="setTela('conselho')">Conselho Comunitário</button>
@@ -18775,7 +18768,7 @@ async function fazerLogin(tipo){
       state.perfil = (tipo==="projetossociais") ? "projetossociais" : res.perfil;
       if(state.perfil==="comandante") state.tela="dashcomandante";
       else if(state.perfil==="projetossociais") state.tela="projetos";
-      else if(state.perfil==="gestor"||state.perfil==="operador") state.tela="fila_auxiliar";
+      else if(state.perfil==="gestor"||state.perfil==="operador") state.tela="mesa_triagem";
       render();
       // Sempre busca dados do Sheets ao fazer login
       carregarDoSheets();
